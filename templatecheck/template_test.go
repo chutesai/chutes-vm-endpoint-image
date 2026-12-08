@@ -57,7 +57,7 @@ func TestCommandLine(t *testing.T) {
 	}
 }
 
-// The UKI's stub is the tools container's systemd-stub (256 or later), never noble's 255.
+// The UKI's stub is the tools container's systemd-stub (257 or later), never noble's 255.
 func TestStub(t *testing.T) {
 	if has(setting(read(t, "mkosi", "mkosi.conf"), "Packages"), "systemd-boot-efi") {
 		t.Error("the image installs noble's systemd-boot-efi (stub 255)")
@@ -65,7 +65,7 @@ func TestStub(t *testing.T) {
 	build := read(t, "build", "build.sh")
 	for _, want := range []string{
 		`install -D -m 0644 /usr/lib/systemd/boot/efi/linuxx64.efi.stub "$STUB/usr/lib/systemd/boot/efi/linuxx64.efi.stub"`,
-		`case "$stub_version" in 25[6-9]*|2[6-9][0-9]*) ;; *) echo`,
+		`case "$stub_version" in 25[7-9]*|2[6-9][0-9]*) ;; *) echo`,
 		"ExtraTrees=$STUB",
 	} {
 		if !strings.Contains(build, want) {

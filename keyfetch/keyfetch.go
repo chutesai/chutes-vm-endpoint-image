@@ -6,7 +6,9 @@
 // the key, which it hands to the caller only (never to disk, never to a log). Each attempt has
 // AttemptTimeout (180 s: longer than the reference service's verify-quote limit of 120 s, so a
 // slow verification is waited for rather than abandoned); every attempt is one of the key window's
-// four connections, so an abandoned attempt costs one.
+// four connections, so an abandoned attempt costs one. A 503 (the key service busy or without a
+// verdict) costs none: the VM asks again on the same connection, 1 s doubling to 8 s, within the
+// attempt's time.
 package keyfetch
 
 import (
@@ -113,6 +115,9 @@ type Fetcher struct {
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// Logf records progress; never the key.
 	Logf func(format string, args ...any)
+	// BusyRetry is the first wait before asking again on the same connection after a 503
+	// (default 1 s; it doubles to 8 s).
+	BusyRetry time.Duration
 }
 
 func (f *Fetcher) logf(format string, args ...any) {
@@ -137,10 +142,15 @@ func roundTrip(conn *tls.Conn, br *bufio.Reader, req *http.Request) ([]byte, err
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("key service answered %d", resp.StatusCode)
+		return nil, &StatusError{Code: resp.StatusCode}
 	}
 	return body, nil
 }
+
+// StatusError is a key service answer other than 200.
+type StatusError struct{ Code int }
+
+func (e *StatusError) Error() string { return fmt.Sprintf("key service answered %d", e.Code) }
 
 // FetchOnce runs one attempt over one TLS connection.
 func (f *Fetcher) FetchOnce(ctx context.Context) ([]byte, error) {
@@ -170,6 +180,28 @@ func (f *Fetcher) FetchOnce(ctx context.Context) ([]byte, error) {
 		return nil, err
 	}
 	br := bufio.NewReader(conn)
+	wait := f.BusyRetry
+	if wait <= 0 {
+		wait = time.Second
+	}
+	for {
+		key, err := f.exchange(ctx, conn, br, exporter)
+		var status *StatusError
+		if !errors.As(err, &status) || status.Code != http.StatusServiceUnavailable {
+			return key, err
+		}
+		f.logf("%v; asking again on the same connection in %s", err, wait)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, 8*time.Second)
+	}
+}
+
+// exchange asks for a nonce and then for the key, over the attempt's connection.
+func (f *Fetcher) exchange(ctx context.Context, conn *tls.Conn, br *bufio.Reader, exporter [32]byte) ([]byte, error) {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+f.Config.ServerName+"/v1/nonce", nil)
 	body, err := roundTrip(conn, br, req)
 	if err != nil {

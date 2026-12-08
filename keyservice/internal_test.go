@@ -1,27 +1,39 @@
 package keyservice
 
 import (
+	"context"
+	"io"
+	"log"
 	"testing"
 	"time"
 )
 
-// At most MaxNonces outstanding: a new connection beyond that gets none (503 nonce_busy); a
-// connection asking again replaces its own.
-func TestIssueCap(t *testing.T) {
-	s := &Service{cfg: &Config{NonceTTLS: 60}, nonces: map[[32]byte]*issued{}, now: time.Now}
-	var e [32]byte
-	for i := 0; i < MaxNonces; i++ {
-		e[0], e[1] = byte(i), byte(i>>8)
-		if !s.issue(e, [32]byte{}) {
-			t.Fatalf("nonce %d refused", i)
+// A release waits for a verify-quote slot at most QueueWait, and gives its queue place back.
+func TestSlotWaitBounded(t *testing.T) {
+	s, err := New(&Config{NonceTTLS: 60}, make([]byte, 64), nil, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.queueWait = 50 * time.Millisecond
+	for i := 0; i < MaxVerifies; i++ {
+		if !s.slot(context.Background()) {
+			t.Fatalf("slot %d refused", i)
 		}
 	}
-	e[0], e[1], e[2] = 0, 0, 1
-	if s.issue(e, [32]byte{}) {
-		t.Fatal("a nonce beyond MaxNonces was issued")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	started := time.Now()
+	if s.slot(ctx) {
+		t.Fatal("a slot beyond MaxVerifies")
 	}
-	e[2] = 0
-	if !s.issue(e, [32]byte{1}) || s.Outstanding() != MaxNonces {
-		t.Fatal("a connection could not replace its own nonce")
+	if waited := time.Since(started); waited > time.Second {
+		t.Fatalf("waited %s for a slot (QueueWait %s)", waited, s.queueWait)
+	}
+	if len(s.admitted) != MaxVerifies {
+		t.Fatalf("%d admitted after a refusal, want %d", len(s.admitted), MaxVerifies)
+	}
+	s.unslot()
+	if !s.slot(context.Background()) {
+		t.Fatal("a freed slot was not given")
 	}
 }

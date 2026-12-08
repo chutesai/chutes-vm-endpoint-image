@@ -45,7 +45,7 @@ Every boot input that can run code before the key fetch is therefore either meas
 | The firmware's configuration, Secure Boot variables, `BootOrder` and the `Boot####` it lists (such an entry carrying options changes it) | RTMR0 |
 | The GPT; the UKI's Authenticode (so the stub, kernel, initrd, command line, os-release, uname, sbat); the kernel's Authenticode (systemd-stub hands the kernel to the firmware's LoadImage, which measures it) | RTMR1 |
 | Any other EFI image the firmware loads, such as an ESP addon (`\loader\addons\*.addon.efi`, `BOOTX64.EFI.extra.d\*.addon.efi`) | RTMR1: the firmware measures every PE image it loads through LoadImage, and systemd-stub loads each addon that way. An addon of any kind therefore changes RTMR1, including one carrying only an initrd or microcode, whose payloads the stub measures into the vTPM only |
-| Each UKI section the stub uses (name and content); a command line the stub takes from a boot entry (one outside `BootOrder`, selected by `BootNext`, included: RTMR2 is then its **only** TDX evidence) or an addon; credentials, sysext or confext files the stub packs from the ESP | RTMR2: GCE's TDVF offers the CC measurement protocol, and systemd-stub 257 measures through it as well as into the vTPM. An all-zero RTMR2 is never signable (`predict` does not offer it) |
+| Each UKI section the stub uses (name and content); a command line the stub takes from a boot entry (one outside `BootOrder`, selected by `BootNext`, included: RTMR2 is then its **only** TDX evidence) or an addon; credentials, sysext or confext files the stub packs from the ESP | RTMR2: GCE's TDVF offers the CC measurement protocol, and systemd-stub 257 measures through it as well as into the vTPM. Use systemd-stub 257 or later: systemd-stub 255 measures into the vTPM only, so its RTMR2 stays all-zero and a command line from a boot entry appears in no TDX register. This image's build refuses a stub below 257 |
 | SMBIOS type-11 strings (`io.systemd.stub.kernel-cmdline-extra`, `io.systemd.credential:*`) | ignored in a confidential VM, by the stub and by PID 1; credential import is off (and the image has no `dmi-sysfs` module to read them) |
 | EFI variables (`SystemdOptions`, `LoaderDevicePartUUID`, ...: host-writable with Secure Boot off) | `efi=noruntime`: Linux reads none; the root is `root=/dev/mapper/root` with `systemd.gpt_auto=no`, never found from them |
 | fw_cfg and command-line credentials | `systemd.import_credentials=no` |
@@ -95,7 +95,9 @@ than the reference service's verification (at most 120 s), so a slow first verif
 firmware index: Google's endorsement and binary, Intel's collateral, Google's registry) is waited
 for. Make your key service answer within that, keep its firmware index between verifications
 (`verify.firmware_dir`), and refuse rather than stall: every abandoned or failed
-attempt spends a connection, and after four the VM waits for its deadline and is replaced.
+attempt spends a connection, and after four the VM waits for its deadline and is replaced. A 503
+spends none: the VM asks for a new nonce and the key again on the same connection (1 s, doubling
+to 8 s, within the attempt's 180 s), so answer 503 when your service is busy or reaches no verdict.
 
 ### The reference key service (`keyservice/`: reference only, replace with yours)
 
@@ -107,9 +109,16 @@ instance's project is Chutes' customer-VM project; and `chutes-tdx-measure verif
 measurement documents with the firmware floor, and Google's provenance of the instance
 (`provider_root` is mandatory). See `keyservice/config.example.json`.
 
-On a public port it bounds what anyone can make it hold or run: a nonce is deleted when used or
-expired, at most 4096 are outstanding (then `503 nonce_busy`), and at most 4 verifications run at
-once (the others wait for a slot).
+It bounds what any client can make it hold or run, and keeps nothing one client could fill for
+others: a nonce belongs to its connection (one at a time, used once, gone with the connection); a
+quote must have the TDX v4 shape and the expected REPORTDATA before it waits for a verification; at
+most 4 verifications run at once and at most 16 releases wait for one, each for at most 30 s (then
+`503 verifier_busy`, which the VM asks again on the same connection).
+
+Accept connections to your key service only from the key relay. Every key window reaches it from
+one fixed Chutes address, used only for key windows, which Chutes gives you when you deploy. That
+address carries every customer's key windows, so the allowlist keeps the rest of the internet away
+from your key service; the quote and endpoint checks still decide who gets the key.
 
 ### Variants (`make image VARIANT=…`)
 
