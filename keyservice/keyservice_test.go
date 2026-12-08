@@ -12,12 +12,15 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"log"
 	"math/big"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -69,8 +72,15 @@ type verifier struct {
 	mu        sync.Mutex
 	rows      map[string]string
 	calls     int
+	failFirst int // this many calls reach no verdict (an error) first
 	instances []keyrel.Instance
 	hook      func() // runs first, outside the lock (TestVerifiesBounded)
+}
+
+func (v *verifier) count() int {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.calls
 }
 
 func (v *verifier) verify(_ context.Context, quote []byte, rd [64]byte, inst keyrel.Instance) (keyservice.Rows, error) {
@@ -80,6 +90,10 @@ func (v *verifier) verify(_ context.Context, quote []byte, rd [64]byte, inst key
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	v.calls++
+	if v.failFirst > 0 {
+		v.failFirst--
+		return keyservice.Rows{}, errors.New("no verdict")
+	}
 	v.instances = append(v.instances, inst)
 	var out keyservice.Rows
 	out.Pass = true
@@ -120,23 +134,90 @@ type fixture struct {
 	clock    atomic.Int64 // the service's clock (UnixNano); 0: time.Now
 }
 
-// nonceOnly asks for a nonce on a new connection and closes it without using it.
-func (f *fixture) nonceOnly(t *testing.T) {
-	t.Helper()
+// client speaks the key-release protocol by hand over one TLS connection.
+type client struct {
+	conn *tls.Conn
+	br   *bufio.Reader
+}
+
+func (f *fixture) dial() (*client, error) {
 	pool := x509.NewCertPool()
 	pool.AppendCertsFromPEM(f.pki.caPEM)
 	c, err := tls.Dial("tcp", f.addr, &tls.Config{ServerName: serverName, RootCAs: pool, MinVersion: tls.VersionTLS13})
 	if err != nil {
+		return nil, err
+	}
+	return &client{conn: c, br: bufio.NewReader(c)}, nil
+}
+
+func (f *fixture) mustDial(t *testing.T) *client {
+	t.Helper()
+	c, err := f.dial()
+	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
-	req, _ := http.NewRequest("GET", "https://"+serverName+"/v1/nonce", nil)
-	_ = req.Write(c)
-	resp, err := http.ReadResponse(bufio.NewReader(c), req)
-	if err != nil || resp.StatusCode != 200 {
-		t.Fatalf("nonce: %v", err)
+	t.Cleanup(func() { c.conn.Close() })
+	return c
+}
+
+func (c *client) do(method, path string, body []byte) (int, []byte, error) {
+	req, _ := http.NewRequest(method, "https://"+serverName+path, bytes.NewReader(body))
+	if err := req.Write(c.conn); err != nil {
+		return 0, nil, err
 	}
+	resp, err := http.ReadResponse(c.br, req)
+	if err != nil {
+		return 0, nil, err
+	}
+	raw, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
+	return resp.StatusCode, raw, nil
+}
+
+func (c *client) nonce() (string, error) {
+	status, raw, err := c.do("GET", "/v1/nonce", nil)
+	if err != nil {
+		return "", err
+	}
+	var na keyrel.NonceAnswer
+	if status != 200 || json.Unmarshal(raw, &na) != nil {
+		return "", errors.New("no nonce")
+	}
+	return na.Nonce, nil
+}
+
+// release asks for the key with a quote over this connection's REPORTDATA for nonce, passed
+// through edit (nil: unchanged).
+func (c *client) release(nonce string, edit func([]byte) []byte) (int, error) {
+	exp, _ := keyrel.Exporter(c.conn.ConnectionState())
+	var n [32]byte
+	_, _ = hex.Decode(n[:], []byte(nonce))
+	quote := fakequote.Quote(keyrel.ReportData(keyrel.DefaultTag, n, exp, endpoint))
+	if edit != nil {
+		quote = edit(quote)
+	}
+	body, _ := json.Marshal(keyrel.ReleaseRequest{Nonce: nonce, QuoteB64: base64.StdEncoding.EncodeToString(quote),
+		EndpointID: endpoint, Instance: keyrel.Instance{ProjectNumber: project, Zone: "us-central1-a", InstanceID: "5813945712345678901"}})
+	status, _, err := c.do("POST", "/v1/release", body)
+	return status, err
+}
+
+func mustNonce(t *testing.T, c *client) string {
+	t.Helper()
+	n, err := c.nonce()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func mustRelease(t *testing.T, c *client, nonce string, edit func([]byte) []byte) int {
+	t.Helper()
+	status, err := c.release(nonce, edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return status
 }
 
 func start(t *testing.T, endpoints ...string) *fixture {
@@ -163,7 +244,7 @@ func start(t *testing.T, endpoints ...string) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &http.Server{Handler: svc}
+	srv := &http.Server{Handler: svc, ConnContext: svc.ConnContext}
 	go srv.Serve(ln)
 	t.Cleanup(func() { srv.Close() })
 	f.addr = ln.Addr().String()
@@ -260,6 +341,10 @@ func TestQuoteOverOtherReportDataRefused(t *testing.T) {
 	if _, err := f.fetcher(&swapQuoter{}, vm).FetchOnce(context.Background()); err == nil {
 		t.Fatal("a quote over other REPORTDATA released the key")
 	}
+	// Refused before it could wait for a verification.
+	if f.verifier.count() != 0 {
+		t.Fatal("a quote over other REPORTDATA was verified")
+	}
 }
 
 // swapQuoter quotes REPORTDATA other than it was asked for.
@@ -284,55 +369,184 @@ func TestProjectPinned(t *testing.T) {
 // Raw protocol checks: a nonce is single-use and bound to its connection.
 func TestNonceRules(t *testing.T) {
 	f := start(t)
-	pool := x509.NewCertPool()
-	pool.AppendCertsFromPEM(f.pki.caPEM)
-	dial := func() (*tls.Conn, *bufio.Reader) {
-		c, err := tls.Dial("tcp", f.addr, &tls.Config{ServerName: serverName, RootCAs: pool, MinVersion: tls.VersionTLS13})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return c, bufio.NewReader(c)
-	}
-	do := func(c *tls.Conn, br *bufio.Reader, method, path string, body []byte) (int, []byte) {
-		req, _ := http.NewRequest(method, "https://"+serverName+path, bytes.NewReader(body))
-		if err := req.Write(c); err != nil {
-			t.Fatal(err)
-		}
-		resp, err := http.ReadResponse(br, req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		raw, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		return resp.StatusCode, raw
-	}
-	release := func(c *tls.Conn, br *bufio.Reader, nonce string) int {
-		exp, _ := keyrel.Exporter(c.ConnectionState())
-		var n [32]byte
-		_, _ = hex.Decode(n[:], []byte(nonce))
-		rd := keyrel.ReportData(keyrel.DefaultTag, n, exp, endpoint)
-		body, _ := json.Marshal(keyrel.ReleaseRequest{Nonce: nonce, QuoteB64: base64.StdEncoding.EncodeToString(fakequote.Quote(rd)),
-			EndpointID: endpoint, Instance: keyrel.Instance{ProjectNumber: project, Zone: "us-central1-a", InstanceID: "5813945712345678901"}})
-		status, _ := do(c, br, "POST", "/v1/release", body)
-		return status
-	}
-	c1, br1 := dial()
-	defer c1.Close()
-	_, raw := do(c1, br1, "GET", "/v1/nonce", nil)
-	var na keyrel.NonceAnswer
-	_ = json.Unmarshal(raw, &na)
+	c1 := f.mustDial(t)
+	n := mustNonce(t, c1)
 	// The nonce on another connection: refused.
-	c2, br2 := dial()
-	defer c2.Close()
-	if status := release(c2, br2, na.Nonce); status != 403 {
+	c2 := f.mustDial(t)
+	if status := mustRelease(t, c2, n, nil); status != 403 {
 		t.Fatalf("a nonce of another connection: %d", status)
 	}
 	// On its own connection: once.
-	if status := release(c1, br1, na.Nonce); status != 200 {
+	if status := mustRelease(t, c1, n, nil); status != 200 {
 		t.Fatalf("the right nonce: %d", status)
 	}
-	if status := release(c1, br1, na.Nonce); status != 403 {
+	if status := mustRelease(t, c1, n, nil); status != 403 {
 		t.Fatalf("the nonce again: %d", status)
+	}
+}
+
+// A nonce older than nonce_ttl_s is refused; the connection can ask for a new one.
+func TestNonceExpires(t *testing.T) {
+	f := start(t)
+	c := f.mustDial(t)
+	n := mustNonce(t, c)
+	f.clock.Store(time.Now().Add(61 * time.Second).UnixNano())
+	if status := mustRelease(t, c, n, nil); status != 403 {
+		t.Fatalf("an expired nonce: %d", status)
+	}
+	f.clock.Store(0)
+	if status := mustRelease(t, c, mustNonce(t, c), nil); status != 200 {
+		t.Fatalf("a new nonce on the same connection: %d", status)
+	}
+}
+
+// A nonce lives with its connection: nonces asked for and never used, however many, leave
+// nothing another connection needs, so the next VM still gets its key.
+func TestUnusedNoncesDoNotStarve(t *testing.T) {
+	f := start(t)
+	const clients, workers = 5000, 8
+	var wg sync.WaitGroup
+	var failed atomic.Int32
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := 0; i < clients/workers; i++ {
+				c, err := f.dial()
+				if err != nil {
+					failed.Add(1)
+					return
+				}
+				if _, err := c.nonce(); err != nil {
+					failed.Add(1)
+				}
+				c.conn.Close()
+			}
+		}()
+	}
+	wg.Wait()
+	if failed.Load() != 0 {
+		t.Fatalf("%d nonce requests failed", failed.Load())
+	}
+	if _, err := f.fetcher(&fakequote.Quoter{}, vm).FetchOnce(context.Background()); err != nil {
+		t.Fatalf("after %d unused nonces: %v", clients, err)
+	}
+}
+
+// A served Service needs its ConnContext: without it every request is refused.
+func TestConnContextRequired(t *testing.T) {
+	p := newPKI(t)
+	cfg := &keyservice.Config{Schema: keyservice.ConfigSchema, Tag: keyrel.DefaultTag, Endpoints: []string{endpoint},
+		NonceTTLS: 60, Verify: keyservice.VerifyConfig{GCEProject: project}}
+	svc, err := keyservice.New(cfg, make([]byte, 64), (&verifier{rows: map[string]string{}}).verify, log.New(io.Discard, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{p.cert}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: svc}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	f := &fixture{pki: p, addr: ln.Addr().String()}
+	if status, _, err := f.mustDial(t).do("GET", "/v1/nonce", nil); err != nil || status != 500 {
+		t.Fatalf("without ConnContext: %d %v", status, err)
+	}
+}
+
+// A quote without the TDX v4 shape is refused before it may wait for a verification.
+func TestMalformedQuoteRefusedBeforeVerify(t *testing.T) {
+	f := start(t)
+	for name, edit := range map[string]func([]byte) []byte{
+		"version 5":                   func(q []byte) []byte { binary.LittleEndian.PutUint16(q[0:2], 5); return q },
+		"attestation key type 1":      func(q []byte) []byte { binary.LittleEndian.PutUint16(q[2:4], 1); return q },
+		"TEE type 0 (SGX)":            func(q []byte) []byte { binary.LittleEndian.PutUint32(q[4:8], 0); return q },
+		"no signature data":           func(q []byte) []byte { binary.LittleEndian.PutUint32(q[632:636], 0); return q },
+		"signature data past the end": func(q []byte) []byte { binary.LittleEndian.PutUint32(q[632:636], 5); return q },
+		"truncated":                   func(q []byte) []byte { return q[:635] },
+	} {
+		c := f.mustDial(t)
+		if status := mustRelease(t, c, mustNonce(t, c), edit); status != 400 {
+			t.Errorf("%s: %d", name, status)
+		}
+	}
+	if n := f.verifier.count(); n != 0 {
+		t.Fatalf("%d malformed quotes verified", n)
+	}
+}
+
+// At most MaxQueued releases wait for a slot: one more is refused at once (503 verifier_busy),
+// without a verification; the waiting ones are verified as slots free.
+func TestQueueBounded(t *testing.T) {
+	f := start(t)
+	release := make(chan struct{})
+	var once sync.Once
+	free := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(free)
+	f.verifier.hook = func() { <-release }
+	const extra = 3
+	total := keyservice.MaxVerifies + keyservice.MaxQueued + extra
+	statuses := make(chan int, total)
+	for i := 0; i < total; i++ {
+		go func() {
+			c, err := f.dial()
+			if err != nil {
+				statuses <- -1
+				return
+			}
+			defer c.conn.Close()
+			n, err := c.nonce()
+			if err != nil {
+				statuses <- -1
+				return
+			}
+			status, err := c.release(n, nil)
+			if err != nil {
+				status = -1
+			}
+			statuses <- status
+		}()
+	}
+	deadline := time.After(10 * time.Second)
+	for busy := 0; busy < extra; busy++ {
+		select {
+		case status := <-statuses:
+			if status != 503 {
+				t.Fatalf("answered %d while every slot and queue place was taken", status)
+			}
+		case <-deadline:
+			t.Fatalf("%d refused as busy, want %d", busy, extra)
+		}
+	}
+	free()
+	for i := 0; i < total-extra; i++ {
+		if status := <-statuses; status != 200 {
+			t.Fatalf("a waiting release answered %d", status)
+		}
+	}
+	if n := f.verifier.count(); n != total-extra {
+		t.Fatalf("%d verifications, want %d", n, total-extra)
+	}
+}
+
+// A 503 (here: no verdict) costs the VM no key-window connection: it asks again on the same one.
+func TestBusyRetriedOnSameConnection(t *testing.T) {
+	f := start(t)
+	f.verifier.failFirst = 2
+	fetch := f.fetcher(&fakequote.Quoter{}, vm)
+	fetch.BusyRetry = 10 * time.Millisecond
+	var dials atomic.Int32
+	fetch.Dial = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		dials.Add(1)
+		return (&net.Dialer{}).DialContext(ctx, network, addr)
+	}
+	key, err := fetch.FetchOnce(context.Background())
+	if err != nil || !bytes.Equal(key, f.key) {
+		t.Fatalf("%v", err)
+	}
+	if dials.Load() != 1 || f.verifier.count() != 3 {
+		t.Fatalf("%d connections, %d verifications (want 1, 3)", dials.Load(), f.verifier.count())
 	}
 }
 
@@ -348,35 +562,6 @@ func TestFetchRefusesAnotherCA(t *testing.T) {
 	}
 	if f.verifier.calls != 0 {
 		t.Fatal("a quote was sent to a server outside the pinned CA")
-	}
-}
-
-// A nonce is deleted when it is used (pass or fail); expired ones go when the next is issued.
-func TestNoncesDoNotAccumulate(t *testing.T) {
-	f := start(t)
-	if _, err := f.fetcher(&fakequote.Quoter{}, vm).FetchOnce(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if n := f.svc.Outstanding(); n != 0 {
-		t.Fatalf("%d nonces kept after use", n)
-	}
-	f.verifier.rows["quote"] = "fail"
-	_, _ = f.fetcher(&fakequote.Quoter{}, vm).FetchOnce(context.Background())
-	if n := f.svc.Outstanding(); n != 0 {
-		t.Fatalf("%d nonces kept after a refusal", n)
-	}
-	f.verifier.rows["quote"] = "pass"
-	// Nonces asked for and never used expire: issuing the next one drops them.
-	for i := 0; i < 3; i++ {
-		f.nonceOnly(t)
-	}
-	if n := f.svc.Outstanding(); n != 3 {
-		t.Fatalf("%d outstanding, want 3", n)
-	}
-	f.clock.Store(time.Now().Add(61 * time.Second).UnixNano())
-	f.nonceOnly(t)
-	if n := f.svc.Outstanding(); n != 1 {
-		t.Fatalf("%d outstanding after the others expired, want 1", n)
 	}
 }
 
@@ -409,7 +594,7 @@ func TestVerifiesBounded(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	close(release)
 	wg.Wait()
-	if most != keyservice.MaxVerifies || f.verifier.calls != keyservice.MaxVerifies+3 {
+	if most != keyservice.MaxVerifies || f.verifier.count() != keyservice.MaxVerifies+3 {
 		t.Fatalf("at most %d at once (want %d), %d calls", most, keyservice.MaxVerifies, f.verifier.calls)
 	}
 }
