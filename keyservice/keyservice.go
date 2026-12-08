@@ -15,10 +15,13 @@
 //
 // It logs the endpoint, the outcome and the failing rows: never the key.
 //
-// It bounds what any client of its public port can make it hold or run: a nonce
-// is deleted when it is used or expires, at most MaxNonces are outstanding (beyond: 503
-// nonce_busy), and at most MaxVerifies verify-quote processes run at once (the others wait for
-// a slot, up to their connection's life).
+// It bounds what any client of its public port can make it hold or run, with no state shared
+// between connections that one client could fill: a nonce belongs to its connection (one at a
+// time, gone with the connection, used once, expired after nonce_ttl_s); a release's quote must
+// have the TDX v4 shape and the REPORTDATA this connection expects before it may wait for a
+// verification; at most MaxVerifies verify-quote processes run at once, at most MaxQueued
+// releases wait for one, each at most QueueWait (beyond either: 503 verifier_busy, which the VM
+// asks again on the same connection).
 package keyservice
 
 import (
@@ -27,12 +30,14 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -186,26 +191,38 @@ func CommandVerifier(v VerifyConfig) Verifier {
 	}
 }
 
-type issued struct {
-	nonce [32]byte
-	at    time.Time
-}
-
-// MaxNonces is how many issued, unused, unexpired nonces the service keeps at once.
-const MaxNonces = 4096
-
 // MaxVerifies is how many verify-quote processes run at once.
 const MaxVerifies = 4
 
-// Service is the reference key service's HTTP handler.
+// MaxQueued is how many releases wait for a verify-quote slot at once; one more is refused at
+// once (503 verifier_busy).
+const MaxQueued = 16
+
+// QueueWait bounds a release's wait for a verify-quote slot (then 503 verifier_busy). With
+// VerifyTimeout it stays within the VM's attempt (keyfetch.AttemptTimeout).
+const QueueWait = 30 * time.Second
+
+// connKey keys a connection's state in its context.
+type connKey struct{}
+
+// conn is one TLS connection's state: the nonce it was last given, if still unused.
+type conn struct {
+	mu     sync.Mutex
+	nonce  [32]byte
+	at     time.Time
+	issued bool
+}
+
+// Service is the reference key service's HTTP handler. Serve it with ConnContext as the
+// http.Server's ConnContext.
 type Service struct {
 	cfg       *Config
 	key       []byte
 	verify    Verifier
 	endpoints map[string]bool
-	mu        sync.Mutex
-	nonces    map[[32]byte]*issued // by the connection's exporter
-	verifies  chan struct{}        // MaxVerifies slots
+	admitted  chan struct{} // MaxVerifies + MaxQueued: running or waiting
+	verifies  chan struct{} // MaxVerifies slots
+	queueWait time.Duration
 	now       func() time.Time
 	log       *log.Logger
 }
@@ -215,12 +232,19 @@ func New(cfg *Config, key []byte, verify Verifier, logger *log.Logger) (*Service
 	if len(key) != keyrel.KeySize {
 		return nil, errors.New("keyservice: the key file must hold 64 bytes")
 	}
-	s := &Service{cfg: cfg, key: key, verify: verify, endpoints: map[string]bool{}, nonces: map[[32]byte]*issued{},
-		verifies: make(chan struct{}, MaxVerifies), now: time.Now, log: logger}
+	s := &Service{cfg: cfg, key: key, verify: verify, endpoints: map[string]bool{},
+		admitted: make(chan struct{}, MaxVerifies+MaxQueued), verifies: make(chan struct{}, MaxVerifies),
+		queueWait: QueueWait, now: time.Now, log: logger}
 	for _, e := range cfg.Endpoints {
 		s.endpoints[e] = true
 	}
 	return s, nil
+}
+
+// ConnContext gives each connection its own nonce state. The service refuses every request on a
+// connection without it.
+func (s *Service) ConnContext(ctx context.Context, _ net.Conn) context.Context {
+	return context.WithValue(ctx, connKey{}, &conn{})
 }
 
 func answer(w http.ResponseWriter, status int, v any) {
@@ -243,6 +267,11 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusBadRequest, "tls13_required")
 		return
 	}
+	c, _ := r.Context().Value(connKey{}).(*conn)
+	if c == nil {
+		refuse(w, http.StatusInternalServerError, "no_connection_state")
+		return
+	}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/v1/nonce":
 		var n [32]byte
@@ -250,48 +279,58 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			refuse(w, http.StatusInternalServerError, "nonce")
 			return
 		}
-		if !s.issue(exporter, n) {
-			refuse(w, http.StatusServiceUnavailable, "nonce_busy")
-			return
-		}
+		// The connection's nonce (replacing any earlier one of the same connection).
+		c.mu.Lock()
+		c.nonce, c.at, c.issued = n, s.now(), true
+		c.mu.Unlock()
 		answer(w, http.StatusOK, keyrel.NonceAnswer{Nonce: hex.EncodeToString(n[:])})
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/release":
-		s.release(w, r, exporter)
+		s.release(w, r, c, exporter)
 	default:
 		refuse(w, http.StatusNotFound, "not_found")
 	}
 }
 
-// issue records the connection's nonce (replacing its previous one), first dropping every expired
-// nonce; false when MaxNonces are outstanding.
-func (s *Service) issue(exporter, nonce [32]byte) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	ttl := time.Duration(s.cfg.NonceTTLS) * time.Second
-	now := s.now()
-	for k, n := range s.nonces {
-		if now.Sub(n.at) > ttl {
-			delete(s.nonces, k)
-		}
-	}
-	if _, replacing := s.nonces[exporter]; !replacing && len(s.nonces) >= MaxNonces {
-		return false
-	}
-	s.nonces[exporter] = &issued{nonce: nonce, at: now}
-	return true
-}
-
 // SetClock replaces the clock (tests).
 func (s *Service) SetClock(now func() time.Time) { s.now = now }
 
-// Outstanding is the number of nonces the service holds (tests).
-func (s *Service) Outstanding() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return len(s.nonces)
+// slot waits for a verify-quote slot: false when MaxQueued releases already wait, after
+// QueueWait, or when the client leaves. A true is followed by unslot.
+func (s *Service) slot(ctx context.Context) bool {
+	select {
+	case s.admitted <- struct{}{}:
+	default:
+		return false
+	}
+	timer := time.NewTimer(s.queueWait)
+	defer timer.Stop()
+	select {
+	case s.verifies <- struct{}{}:
+		return true
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+	<-s.admitted
+	return false
 }
 
-func (s *Service) release(w http.ResponseWriter, r *http.Request, exporter [32]byte) {
+func (s *Service) unslot() {
+	<-s.verifies
+	<-s.admitted
+}
+
+// tdxQuoteShape: a TDX quote v4 (version 4, ECDSA-256 or -384 attestation key, TEE type 0x81)
+// with its 584-byte TD report and a signature data length that fits, as chutes-attest parses it.
+func tdxQuoteShape(q []byte) bool {
+	if len(q) < 636 {
+		return false
+	}
+	version, keyType := binary.LittleEndian.Uint16(q[0:2]), binary.LittleEndian.Uint16(q[2:4])
+	teeType, sigLen := binary.LittleEndian.Uint32(q[4:8]), binary.LittleEndian.Uint32(q[632:636])
+	return version == 4 && (keyType == 2 || keyType == 3) && teeType == 0x81 && sigLen > 0 && int64(sigLen) <= int64(len(q)-636)
+}
+
+func (s *Service) release(w http.ResponseWriter, r *http.Request, c *conn, exporter [32]byte) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
 	var req keyrel.ReleaseRequest
 	if err != nil || strictDecode(raw, &req) != nil || !hex64.MatchString(req.Nonce) {
@@ -300,13 +339,12 @@ func (s *Service) release(w http.ResponseWriter, r *http.Request, exporter [32]b
 	}
 	var nonce [32]byte
 	_, _ = hex.Decode(nonce[:], []byte(req.Nonce))
-	// The nonce: issued on this connection, unexpired, and used once (deleted now, pass or fail).
-	s.mu.Lock()
-	n := s.nonces[exporter]
-	fresh := n != nil && subtle.ConstantTimeCompare(n.nonce[:], nonce[:]) == 1 &&
-		s.now().Sub(n.at) <= time.Duration(s.cfg.NonceTTLS)*time.Second
-	delete(s.nonces, exporter)
-	s.mu.Unlock()
+	// The nonce: issued on this connection, unexpired, and used once (cleared now, pass or fail).
+	c.mu.Lock()
+	fresh := c.issued && subtle.ConstantTimeCompare(c.nonce[:], nonce[:]) == 1 &&
+		s.now().Sub(c.at) <= time.Duration(s.cfg.NonceTTLS)*time.Second
+	c.issued = false
+	c.mu.Unlock()
 	if !fresh {
 		refuse(w, http.StatusForbidden, "nonce_invalid")
 		return
@@ -328,19 +366,29 @@ func (s *Service) release(w http.ResponseWriter, r *http.Request, exporter [32]b
 		return
 	}
 	quote, err := base64.StdEncoding.DecodeString(req.QuoteB64)
-	if err != nil || len(quote) == 0 || len(quote) > 32768 {
+	if err != nil || len(quote) > 32768 {
+		refuse(w, http.StatusBadRequest, "bad_quote")
+		return
+	}
+	// The quote's shape and REPORTDATA, before it may wait for a verification (verify-quote checks
+	// both again, with the signature).
+	if !tdxQuoteShape(quote) {
 		refuse(w, http.StatusBadRequest, "bad_quote")
 		return
 	}
 	rd := keyrel.ReportData(s.cfg.Tag, nonce, exporter, req.EndpointID)
-	select { // a verify-quote slot, for as long as the connection lasts
-	case s.verifies <- struct{}{}:
-	case <-r.Context().Done():
+	if subtle.ConstantTimeCompare(quote[568:632], rd[:]) != 1 {
+		s.log.Printf("refused endpoint=%s reason=report_data_mismatch", req.EndpointID)
+		refuse(w, http.StatusForbidden, "report_data_mismatch")
+		return
+	}
+	if !s.slot(r.Context()) {
+		s.log.Printf("refused endpoint=%s reason=verifier_busy", req.EndpointID)
 		refuse(w, http.StatusServiceUnavailable, "verifier_busy")
 		return
 	}
 	rows, err := s.verify(r.Context(), quote, rd, inst)
-	<-s.verifies
+	s.unslot()
 	if err != nil {
 		s.log.Printf("refused endpoint=%s reason=verifier_unavailable", req.EndpointID)
 		refuse(w, http.StatusServiceUnavailable, "verifier_unavailable")
