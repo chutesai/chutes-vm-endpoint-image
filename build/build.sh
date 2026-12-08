@@ -36,7 +36,7 @@ cmdline=""
 STUB=$W/stub
 install -D -m 0644 /usr/lib/systemd/boot/efi/linuxx64.efi.stub "$STUB/usr/lib/systemd/boot/efi/linuxx64.efi.stub"
 stub_version=$(dpkg-query -W -f='${Version}' systemd-boot-efi)
-case "$stub_version" in 25[6-9]*|2[6-9][0-9]*) ;; *) echo "systemd-stub $stub_version: 256 or later needed" >&2; exit 2 ;; esac
+case "$stub_version" in 25[7-9]*|2[6-9][0-9]*) ;; *) echo "systemd-stub $stub_version: 257 or later needed" >&2; exit 2 ;; esac
 
 # A deterministic UUID and salt from a label (the same on every builder).
 derive() { printf '%s' "chutes-tdx-image:$VARIANT:$1" | sha256sum | cut -c1-64; }

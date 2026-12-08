@@ -52,12 +52,12 @@
   },
   {
    "id": "I04",
-   "check": "the key service's nonce not single-use (not deleted at use)",
+   "check": "the key service's nonce not single-use (not cleared at use)",
    "edits": [
     {
      "file": "keyservice/keyservice.go",
-     "old": "\tdelete(s.nonces, exporter)\n\ts.mu.Unlock()",
-     "new": "\ts.mu.Unlock()"
+     "old": "\tc.issued = false\n\tc.mu.Unlock()",
+     "new": "\tc.mu.Unlock()"
     }
    ],
    "test": [
@@ -72,13 +72,13 @@
    "edits": [
     {
      "file": "keyservice/keyservice.go",
-     "old": "\ts.nonces[exporter] = &issued{nonce: nonce, at: now}",
-     "new": "\ts.nonces[[32]byte{}] = &issued{nonce: nonce, at: now}"
+     "old": "\treturn context.WithValue(ctx, connKey{}, &conn{})",
+     "new": "\treturn context.WithValue(ctx, connKey{}, sharedConn)"
     },
     {
      "file": "keyservice/keyservice.go",
-     "old": "\tn := s.nonces[exporter]",
-     "new": "\tn := s.nonces[[32]byte{}]"
+     "old": "type connKey struct{}\n",
+     "new": "type connKey struct{}\n\nvar sharedConn = &conn{}\n"
     }
    ],
    "test": [
@@ -297,12 +297,12 @@
   },
   {
    "id": "I19",
-   "check": "expired nonces kept",
+   "check": "an expired nonce accepted",
    "edits": [
     {
      "file": "keyservice/keyservice.go",
-     "old": "\t\tif now.Sub(n.at) > ttl {",
-     "new": "\t\tif now.Sub(n.at) > ttl && false {"
+     "old": "\t\ts.now().Sub(c.at) <= time.Duration(s.cfg.NonceTTLS)*time.Second",
+     "new": "\t\ttrue"
     }
    ],
    "test": [
@@ -313,12 +313,12 @@
   },
   {
    "id": "I20",
-   "check": "no cap on outstanding nonces",
+   "check": "no bound on releases waiting for a verification",
    "edits": [
     {
      "file": "keyservice/keyservice.go",
-     "old": "\tif _, replacing := s.nonces[exporter]; !replacing && len(s.nonces) >= MaxNonces {",
-     "new": "\tif false {"
+     "old": "admitted: make(chan struct{}, MaxVerifies+MaxQueued)",
+     "new": "admitted: make(chan struct{}, 1<<16)"
     }
    ],
    "test": [
@@ -333,13 +333,13 @@
    "edits": [
     {
      "file": "keyservice/keyservice.go",
-     "old": "\tselect { // a verify-quote slot, for as long as the connection lasts\n\tcase s.verifies <- struct{}{}:\n\tcase <-r.Context().Done():\n\t\trefuse(w, http.StatusServiceUnavailable, \"verifier_busy\")\n\t\treturn\n\t}\n",
-     "new": ""
+     "old": "\tcase s.verifies <- struct{}{}:\n\t\treturn true",
+     "new": "\tdefault:\n\t\treturn true"
     },
     {
      "file": "keyservice/keyservice.go",
-     "old": "\t<-s.verifies\n",
-     "new": ""
+     "old": "\t<-s.verifies\n\t<-s.admitted\n}",
+     "new": "\t<-s.admitted\n}"
     }
    ],
    "test": [
@@ -466,7 +466,7 @@
    "edits": [
     {
      "file": "build/build.sh",
-     "old": "case \"$stub_version\" in 25[6-9]*|2[6-9][0-9]*) ;; *) echo",
+     "old": "case \"$stub_version\" in 25[7-9]*|2[6-9][0-9]*) ;; *) echo",
      "new": "case \"$stub_version\" in *) ;; esac; case x in y) echo"
     }
    ],
@@ -708,6 +708,86 @@
      "file": "mkosi/mkosi.sandbox/etc/apt/sources.list.d/mkosi.sources",
      "old": "Suites: noble noble-updates noble-security\n",
      "new": "Suites: noble noble-updates\n"
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I45",
+   "check": "a release waiting for a verification slot without QueueWait",
+   "edits": [
+    {
+     "file": "keyservice/keyservice.go",
+     "old": "\tcase <-timer.C:\n",
+     "new": ""
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I46",
+   "check": "the quote's TDX v4 shape not checked before a verification slot",
+   "edits": [
+    {
+     "file": "keyservice/keyservice.go",
+     "old": "\tif !tdxQuoteShape(quote) {",
+     "new": "\tif false {"
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I47",
+   "check": "the quote's REPORTDATA not compared before a verification slot",
+   "edits": [
+    {
+     "file": "keyservice/keyservice.go",
+     "old": "\tif subtle.ConstantTimeCompare(quote[568:632], rd[:]) != 1 {",
+     "new": "\tif false {"
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I48",
+   "check": "the key fetch spending a key-window connection on a 503",
+   "edits": [
+    {
+     "file": "keyfetch/keyfetch.go",
+     "old": "\t\tif !errors.As(err, &status) || status.Code != http.StatusServiceUnavailable {",
+     "new": "\t\tif !errors.As(err, &status) || true {"
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I49",
+   "check": "a systemd-stub 256 accepted (it has no model in predict; 257 is the first that measures into RTMR2)",
+   "edits": [
+    {
+     "file": "build/build.sh",
+     "old": "case \"$stub_version\" in 25[7-9]*|2[6-9][0-9]*)",
+     "new": "case \"$stub_version\" in 25[6-9]*|2[6-9][0-9]*)"
     }
    ],
    "test": [

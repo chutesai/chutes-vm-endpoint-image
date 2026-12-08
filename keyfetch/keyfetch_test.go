@@ -89,10 +89,11 @@ func TestDataKeyChecked(t *testing.T) {
 	}
 }
 
-// One attempt outlasts the reference service's verification, so a slow one is not abandoned
-// (each abandoned attempt spends one of the key window's four connections).
+// One attempt outlasts the reference service's wait for a slot and its verification, so a slow one
+// is not abandoned (each abandoned attempt spends one of the key window's four connections).
 func TestAttemptOutlastsVerification(t *testing.T) {
-	if keyfetch.AttemptTimeout < keyservice.VerifyTimeout+30*time.Second {
-		t.Fatalf("an attempt lasts %s, a verification up to %s", keyfetch.AttemptTimeout, keyservice.VerifyTimeout)
+	if keyfetch.AttemptTimeout < keyservice.QueueWait+keyservice.VerifyTimeout+30*time.Second {
+		t.Fatalf("an attempt lasts %s, a wait for a slot up to %s and a verification up to %s",
+			keyfetch.AttemptTimeout, keyservice.QueueWait, keyservice.VerifyTimeout)
 	}
 }

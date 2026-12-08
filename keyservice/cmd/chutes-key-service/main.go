@@ -49,6 +49,7 @@ func main() {
 	srv := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           svc,
+		ConnContext:       svc.ConnContext, // each connection's own nonce
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, NextProtos: []string{"http/1.1"}},
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       60 * time.Second,
