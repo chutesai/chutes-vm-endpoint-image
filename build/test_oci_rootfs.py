@@ -127,8 +127,8 @@ class Extract(unittest.TestCase):
     def test_refusals(self):
         self.apply([("lnk", "l", self.outside), ("f", "f", b"1")])
         cases = {
-            "write through a link": [("lnk/evil", "f", b"x")],
-            "whiteout through a link": [("lnk/.wh.evil", "f", b"")],
+            "write through a link": [("lnk/inside", "f", b"x")],
+            "whiteout through a link": [("lnk/.wh.inside", "f", b"")],
             "hard link through a link": [("h", "h", "lnk/x")],
             "hard link to a directory": [("h2", "h", "lnk")],
             "absolute path": [("/etc/passwd", "f", b"x")],

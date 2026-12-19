@@ -20,9 +20,9 @@ the answer goes back sealed to the caller.
 | `egress-filter` (`cmd/egress-filter`) | `127.0.0.1:3128` | SearXNG's proxy: an HTTP CONNECT tunnel to a host on `egress-hosts`, port 443 only, to a public IPv4 address the metadata server's resolver gives for it |
 | nftables | kernel | `nftables.conf`: the firewall below, loaded before the network is up; the filter, SearXNG and the adapter need it |
 
-There is no key window and no app partition: nothing in this image is secret, so everything is on
-the dm-verity root, covered by the root hash on the measured command line. The image has no
-login: no SSH, no getty, root locked, the template's masks. SearXNG's secret key is random per boot
+Everything runs from the dm-verity root, covered by the root hash on the measured command line;
+the image holds no secrets, so it has no key window or app partition. The image has no login (no
+SSH or getty, root locked, the template's masks). SearXNG's secret key is random per boot
 (`units/searxng-secret.service`, in memory only).
 
 ### `POST /v1/search`
@@ -43,7 +43,7 @@ keep only absolute `http` and `https` URLs without credentials, at most 2,048 by
 titles are cut to 300 characters, snippets to 1,500, at most 5 suggestions of 200; control and
 format characters are removed. Refusals: `400 {"error": "invalid_request", "field"}`, `413
 too_large`, `502 search_unavailable` (SearXNG did not answer) and `503 busy` (32 searches at once).
-The adapter never answers 401 or 403. Everything it answers reaches the caller only sealed.
+Everything it answers reaches the caller only sealed.
 
 The adapter logs no query, no result and no per-request line. SearXNG's output is discarded
 (`StandardOutput=null`): it logs a failed engine request with its URL, which holds the query.
@@ -64,9 +64,8 @@ filter (measured code) opens a tunnel only to a name on `egress-hosts`, resolvin
 refusing addresses that are not public. TLS runs end to end between SearXNG and the engine, so the
 filter, the VM's network and the host see host names (DNS, SNI) and sizes, never a query.
 
-The VM therefore needs a network that gives it outbound HTTPS and DNS through the metadata server.
-A network with no path out of the VM (Chutes' customer-VM network has none by default) leaves every
-engine unreachable: the VM still boots, attests and answers, with empty results.
+Run the VM on a network that gives it outbound HTTPS and DNS through the metadata server (for
+example a subnet with Cloud NAT, without an external IP).
 
 ### Engines
 
@@ -75,10 +74,9 @@ Bing are off in SearXNG's defaults and turned on here). It registers no plugin: 
 code can fetch from the network before SearXNG's proxy settings apply. Their hosts are on `egress-hosts`. To add
 an engine, add its name to `keep_only` (and turn it on if SearXNG's defaults turn it off), its
 hosts to `egress-hosts` and to `templatecheck/searxng_test.go`, then rebuild: the new image has new
-measurements. Engines that need an API key or a contact address (Wikipedia's API asks for one) are
-not configured.
+measurements.
 
-The search engines see each query, from the VM's address, without the caller's identity.
+Each query reaches the search engines from the VM's address, without the caller's identity.
 
 ## Build
 
@@ -112,16 +110,13 @@ chutes-tdx-measure sign --key key.pem out/measure/searxng/measurements.json -o o
 `measure.py` writes a document of **exact entries only**: one for each firmware build the platform
 data lists, on each kind of host (the standard ACPI tables, and each host variant such as `acpi4`,
 whose RTMR0 is the variant's template folded at the build's CFV), with RTMR1 and RTMR2 from
-`chutes-tdx-measure predict` over the archive. A caller without a firmware index (a browser)
-matches exact entries only, so a firmware-following entry would not help it; a VM on a host or
-firmware build the document does not list is refused until a new document is signed. It signs
-nothing: sign with your measurement key, and give callers its public key (`B64` of the 32 bytes).
-Confirm the prediction with a capture of a test boot before you rely on it (BUILD.md, section 4).
+`chutes-tdx-measure predict` over the archive. Callers without a firmware index, such as a
+browser, match exact entries. Confirm the prediction with a capture of a test boot (BUILD.md,
+section 4), then sign the document with your measurement key and give callers its public key
+(`B64` of the 32 bytes).
 
-For such a caller the document is the whole firmware policy: it has no floor and no expiry. A
-firmware build that is later denied stays accepted by it until it moves to a newer document (or a
-new key), so sign a new document when the platform data changes and retire old ones by rotating
-the key callers pin.
+The document is such a caller's whole firmware policy. Sign a new one when the platform data lists
+a new firmware build or host variant, and retire old ones by rotating the key callers pin.
 
 ## Licence
 

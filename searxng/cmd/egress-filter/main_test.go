@@ -29,7 +29,7 @@ func TestAllowlist(t *testing.T) {
 		"bing.com":              false,
 		"www.bing.com.":         false,
 		"WWW.BING.COM":          false,
-		"www.bing.com.evil.org": false,
+		"www.bing.com.other.org": false,
 		"evilwww.bing.com":      false,
 		"":                      false,
 	} {
@@ -202,7 +202,7 @@ func TestTunnel(t *testing.T) {
 func TestRefusals(t *testing.T) {
 	h := start(t, map[string][]string{"www.bing.com": {"8.8.8.8"}, "private.example.org": {"10.0.0.1", "169.254.169.254"}})
 	for head, want := range map[string]string{
-		"CONNECT evil.example.org:443 HTTP/1.1\r\n\r\n":                                               "HTTP/1.1 403 Forbidden",
+		"CONNECT other.example.org:443 HTTP/1.1\r\n\r\n":                                               "HTTP/1.1 403 Forbidden",
 		"CONNECT www.bing.com:80 HTTP/1.1\r\n\r\n":                                                    "HTTP/1.1 403 Forbidden",
 		"CONNECT 8.8.8.8:443 HTTP/1.1\r\n\r\n":                                                        "HTTP/1.1 403 Forbidden",
 		"CONNECT wikipedia.org:443 HTTP/1.1\r\n\r\n":                                                  "HTTP/1.1 403 Forbidden",
