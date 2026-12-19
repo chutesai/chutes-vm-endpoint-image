@@ -1,0 +1,55 @@
+# SearXNG for the search adapter only: JSON answers on 127.0.0.1:8888; no metrics, autocomplete,
+# favicons, image proxy, rate limiter (only the adapter calls it) or plugins (a plugin can fetch
+# from the network when SearXNG starts, before its proxy settings apply). The engines' requests go
+# through the VM's egress filter (127.0.0.1:3128), which admits the hosts of egress-hosts only; the
+# firewall lets SearXNG reach nothing but the loopback. The secret key is set per boot from
+# SEARXNG_SECRET; the value below makes SearXNG refuse to start without it.
+use_default_settings:
+  engines:
+    keep_only:
+      - duckduckgo
+      - brave
+      - bing
+
+# Brave and Bing are off in SearXNG's defaults: turned on here.
+engines:
+  - name: brave
+    disabled: false
+  - name: bing
+    disabled: false
+
+general:
+  debug: false
+  instance_name: "search"
+  enable_metrics: false
+
+search:
+  safe_search: 1
+  autocomplete: ""
+  favicon_resolver: ""
+  default_lang: "auto"
+  formats:
+    - json
+
+server:
+  bind_address: "127.0.0.1"
+  port: 8888
+  limiter: false
+  public_instance: false
+  image_proxy: false
+  secret_key: "ultrasecretkey"
+
+valkey:
+  url: false
+
+outgoing:
+  request_timeout: 3.0
+  max_request_timeout: 6.0
+  pool_connections: 32
+  enable_http2: true
+  proxies:
+    all://:
+      - http://127.0.0.1:3128
+
+# No plugin is registered (this replaces SearXNG's default list).
+plugins: {}

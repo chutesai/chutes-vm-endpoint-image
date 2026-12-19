@@ -21,6 +21,10 @@ for unit in systemd-sysext.service systemd-sysext@.service systemd-sysext.socket
             breakpoint-pre-switch-root.service; do
     systemctl mask "$unit"
 done
+# A variant's own step (build/build.sh writes it; only searxng has one: its egress filter's user).
+if [ -f /usr/lib/chutes-build/postinst.extra ]; then
+    sh -eu /usr/lib/chutes-build/postinst.extra
+fi
 for unit in $(cat /usr/lib/chutes-build/units.enable 2>/dev/null); do
     systemctl enable "$unit"
 done

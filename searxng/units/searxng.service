@@ -1,0 +1,52 @@
+# SearXNG (searxng variant): the pinned container image's root filesystem, extracted at build time
+# onto the image's verified root (read-only), run in place with its own Python and packages.
+# Its settings (settings.yml) send the engines' requests through the egress filter; the firewall
+# and the unit's own address filter let it reach nothing but the loopback. Its output is discarded:
+# SearXNG logs a failed engine request with its URL, which holds the query.
+[Unit]
+Description=SearXNG on 127.0.0.1:8888 (JSON only, for the search adapter)
+Requires=nftables.service searxng-secret.service
+Wants=egress-filter.service
+After=nftables.service searxng-secret.service egress-filter.service
+
+[Service]
+Type=exec
+DynamicUser=yes
+RootDirectory=/usr/lib/searxng/rootfs
+MountAPIVFS=yes
+TemporaryFileSystem=/tmp:mode=1777
+EnvironmentFile=/run/searxng/secret.env
+Environment=HOME=/tmp PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin PYTHONDONTWRITEBYTECODE=1
+Environment=SEARXNG_SETTINGS_PATH=/etc/searxng/settings.yml SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt SSL_CERT_DIR=/etc/ssl/certs
+WorkingDirectory=/usr/local/searxng
+ExecStart=/usr/local/searxng/.venv/bin/granian --interface wsgi --host 127.0.0.1 --port 8888 --workers 1 --blocking-threads 4 searx.webapp:app
+Restart=on-failure
+RestartSec=2
+LimitCORE=0
+StandardOutput=null
+StandardError=null
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictNetworkInterfaces=lo
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+MemoryMax=2G
+
+[Install]
+WantedBy=multi-user.target
