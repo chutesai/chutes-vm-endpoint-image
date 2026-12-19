@@ -199,8 +199,14 @@ func TestNoQueryInLogs(t *testing.T) {
 	defer log.SetOutput(io.Discard)
 	srv, _ := setup(t, &fakeSearx{status: 500, body: `secret-answer`})
 	post(t, srv, `{"query": "my private question"}`)
+	down := httptest.NewServer(newAdapter("http://127.0.0.1:1", time.Second, 1).handler())
+	defer down.Close()
+	post(t, down, `{"query": "my private question"}`)
 	if strings.Contains(buf.String(), "private") || strings.Contains(buf.String(), "secret-answer") {
 		t.Errorf("the log holds the query or the answer: %q", buf.String())
+	}
+	if strings.Count(buf.String(), "search failed") != 2 {
+		t.Errorf("both failures are logged by their reason: %q", buf.String())
 	}
 }
 

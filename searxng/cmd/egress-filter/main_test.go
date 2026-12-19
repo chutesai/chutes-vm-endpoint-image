@@ -20,18 +20,18 @@ func TestAllowlist(t *testing.T) {
 		t.Fatal(err)
 	}
 	for host, want := range map[string]bool{
-		"www.bing.com":          true,
-		"search.brave.com":      true,
-		"en.wikipedia.org":      true,
-		"zh-yue.wikipedia.org":  true,
-		"wikipedia.org":         false,
-		"a.b.wikipedia.org":     false,
-		"bing.com":              false,
-		"www.bing.com.":         false,
-		"WWW.BING.COM":          false,
+		"www.bing.com":           true,
+		"search.brave.com":       true,
+		"en.wikipedia.org":       true,
+		"zh-yue.wikipedia.org":   true,
+		"wikipedia.org":          false,
+		"a.b.wikipedia.org":      false,
+		"bing.com":               false,
+		"www.bing.com.":          false,
+		"WWW.BING.COM":           false,
 		"www.bing.com.other.org": false,
-		"evilwww.bing.com":      false,
-		"":                      false,
+		"prefixwww.bing.com":     false,
+		"":                       false,
 	} {
 		if got := a.allows(host); got != want {
 			t.Errorf("allows(%q) = %v", host, got)
@@ -90,10 +90,11 @@ func TestTarget(t *testing.T) {
 // harness runs a filter whose "internet" is a local echo server: every allowed name resolves to
 // the addresses set in names, and every dial goes to the echo server whatever the address.
 type harness struct {
-	addr   string
-	dialed []string
-	mu     sync.Mutex
-	logs   []string
+	addr     string
+	dialed   []string
+	resolved []string
+	mu       sync.Mutex
+	logs     []string
 }
 
 func start(t *testing.T, names map[string][]string) *harness {
@@ -120,6 +121,9 @@ func start(t *testing.T, names map[string][]string) *harness {
 	f := &filter{
 		allow: allow,
 		resolve: func(ctx context.Context, host string) ([]netip.Addr, error) {
+			h.mu.Lock()
+			h.resolved = append(h.resolved, host)
+			h.mu.Unlock()
 			addrs, ok := names[host]
 			if !ok {
 				return nil, errors.New("no such host")
@@ -202,7 +206,7 @@ func TestTunnel(t *testing.T) {
 func TestRefusals(t *testing.T) {
 	h := start(t, map[string][]string{"www.bing.com": {"8.8.8.8"}, "private.example.org": {"10.0.0.1", "169.254.169.254"}})
 	for head, want := range map[string]string{
-		"CONNECT other.example.org:443 HTTP/1.1\r\n\r\n":                                               "HTTP/1.1 403 Forbidden",
+		"CONNECT other.example.org:443 HTTP/1.1\r\n\r\n":                                              "HTTP/1.1 403 Forbidden",
 		"CONNECT www.bing.com:80 HTTP/1.1\r\n\r\n":                                                    "HTTP/1.1 403 Forbidden",
 		"CONNECT 8.8.8.8:443 HTTP/1.1\r\n\r\n":                                                        "HTTP/1.1 403 Forbidden",
 		"CONNECT wikipedia.org:443 HTTP/1.1\r\n\r\n":                                                  "HTTP/1.1 403 Forbidden",
@@ -222,6 +226,11 @@ func TestRefusals(t *testing.T) {
 	defer h.mu.Unlock()
 	if len(h.dialed) != 0 {
 		t.Errorf("a refused request was dialed: %v", h.dialed)
+	}
+	for _, name := range h.resolved {
+		if name != "private.example.org" && name != "en.wikipedia.org" {
+			t.Errorf("a name the allowlist refuses was resolved: %s", name)
+		}
 	}
 }
 

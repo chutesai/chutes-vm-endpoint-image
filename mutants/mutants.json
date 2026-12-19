@@ -1279,6 +1279,38 @@
     "-p",
     "test_*.py"
    ]
+  },
+  {
+   "id": "I78",
+   "check": "the search adapter logging SearXNG's request error, which holds the query",
+   "edits": [
+    {
+     "file": "searxng/cmd/search-adapter/main.go",
+     "old": "\t\treturn searxAnswer{}, errors.New(\"searxng did not answer\")",
+     "new": "\t\treturn searxAnswer{}, err"
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I79",
+   "check": "the egress filter resolving a host before the allowlist check",
+   "edits": [
+    {
+     "file": "searxng/cmd/egress-filter/main.go",
+     "old": "\thost, ok := target(authority)\n\tif !ok || !f.allow.allows(host) {",
+     "new": "\thost, ok := target(authority)\n\t_, _ = f.resolve(context.Background(), host)\n\tif !ok || !f.allow.allows(host) {"
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
   }
  ]
 }

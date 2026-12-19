@@ -113,7 +113,8 @@ searxng)
     install -m 0644 /dev/null "$R/etc/resolv.conf"
     mkdir -p "$R/run"
     touch -h -d "@$SDE" "$R/etc/searxng/settings.yml" "$R/etc/resolv.conf" "$R/etc/searxng" "$R/etc" "$R/run" "$R"
-    # The egress filter's user (the only one the firewall lets out), made in the image's postinst.
+    # The egress filter's user (the only one the firewall lets past the metadata server), made in
+    # the image's postinst.
     printf '%s\n' 'systemd-sysusers /usr/lib/sysusers.d/chutes-egress.conf' \
         'getent passwd chutes-egress >/dev/null || { echo "mkosi.postinst: no chutes-egress user" >&2; exit 1; }' \
         > "$BUILD/postinst.extra"

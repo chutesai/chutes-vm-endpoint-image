@@ -64,7 +64,7 @@ build's `app_context` and `app_kcv`).
 
 ### The searxng variant
 
-`make image VARIANT=searxng` needs no key-window inputs, and also `python3` and network access to
+`make image VARIANT=searxng` needs no key-window inputs; it needs `python3` and network access to
 `ghcr.io` on the host: `make searxng-blobs` fetches the pinned SearXNG image's layers by digest
 (`searxng/rootfs.lock.json`). `make searxng-check` runs the gate's own tests and conformance vectors
 at `GATE_COMMIT` and checks the variant's gate configuration with that gate. Its measurement

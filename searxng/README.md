@@ -5,7 +5,8 @@ verify the VM and end-to-end encrypt each query to it. `make image VARIANT=searx
 
 A caller (for example a browser) lists the endpoint's instances, fetches a VM's `/attest` for a
 nonce it chose, checks the quote (Intel DCAP, debug off), the REPORTDATA binding of the VM's E2E key
-(SPEC 4.1) and the registers against this image's signed measurement document (SPEC 4.2), and then
+(chutes-vm-endpoint-gate's `spec/SPEC.md` §4.1) and the registers against this image's signed
+measurement document (§4.2), and then
 sends each search as an E2E v2 request sealed to that key. The relay in between sees ciphertext and
 sizes. Inside the VM the gate opens the request, the search adapter runs it through SearXNG, and
 the answer goes back sealed to the caller.
@@ -42,7 +43,7 @@ Answer: `200 {"results": [{"url", "title", "snippet", "engine"}], "suggestions":
 keep only absolute `http` and `https` URLs without credentials, at most 2,048 bytes, each URL once;
 titles are cut to 300 characters, snippets to 1,500, at most 5 suggestions of 200; control and
 format characters are removed. Refusals: `400 {"error": "invalid_request", "field"}`, `413
-too_large`, `502 search_unavailable` (SearXNG did not answer) and `503 busy` (32 searches at once).
+too_large`, `502 search_unavailable` (SearXNG gave no usable answer) and `503 busy` (32 searches at once).
 Everything it answers reaches the caller only sealed.
 
 The adapter logs no query, no result and no per-request line. SearXNG's output is discarded
@@ -59,24 +60,27 @@ SearXNG keeps its engine cache in its private, in-memory `/tmp`; nothing is writ
 | `chutes-egress` (the egress filter) | DNS at the metadata server's resolver; TCP 443 at public IPv4 addresses |
 | everything else (SearXNG, the adapter) | the loopback only; their units also allow only `localhost` (`IPAddressAllow=`) on `lo` |
 
-The firewall is the measured `nftables.conf`; the filter's user is the only one allowed out, and the
+The firewall is the measured `nftables.conf`; the filter's user is the only one allowed past the metadata server, and the
 filter (measured code) opens a tunnel only to a name on `egress-hosts`, resolving it itself and
 refusing addresses that are not public. TLS runs end to end between SearXNG and the engine, so the
 filter, the VM's network and the host see host names (DNS, SNI) and sizes, never a query.
 
 Run the VM on a network that gives it outbound HTTPS and DNS through the metadata server (for
-example a subnet with Cloud NAT, without an external IP).
+example a subnet with Cloud NAT, without an external IP). The adapter's `/health` follows SearXNG
+only, so check outbound access with a search: without it every engine fails, and a search answers
+200 with no results.
 
 ### Engines
 
 `settings.yml` keeps three engines that need no API key: DuckDuckGo, Brave and Bing (Brave and
 Bing are off in SearXNG's defaults and turned on here). It registers no plugin: a plugin's start-up
-code can fetch from the network before SearXNG's proxy settings apply. Their hosts are on `egress-hosts`. To add
+code can fetch from the network before SearXNG's proxy settings apply. The engines' hosts are on
+`egress-hosts`. To add
 an engine, add its name to `keep_only` (and turn it on if SearXNG's defaults turn it off), its
 hosts to `egress-hosts` and to `templatecheck/searxng_test.go`, then rebuild: the new image has new
 measurements.
 
-Each query reaches the search engines from the VM's address, without the caller's identity.
+Each query reaches the search engines from the VM's outbound address, without the caller's identity.
 
 ## Build
 
@@ -115,8 +119,9 @@ browser, match exact entries. Confirm the prediction with a capture of a test bo
 section 4), then sign the document with your measurement key and give callers its public key
 (`B64` of the 32 bytes).
 
-The document is such a caller's whole firmware policy. Sign a new one when the platform data lists
-a new firmware build or host variant, and retire old ones by rotating the key callers pin.
+The document is such a caller's whole firmware policy: it has no floor and no expiry. Sign a new
+one when the platform data lists a new firmware build or host variant; when a listed build is
+denied, sign one without it and rotate the key callers pin.
 
 ## Licence
 

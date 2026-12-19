@@ -258,9 +258,7 @@ class Tree:
                         raise
                     os.mkdir(part, 0o755, dir_fd=fd)
                     nxt = os.open(part, DIR_FLAGS, dir_fd=fd)
-                except (NotADirectoryError, OSError) as exc:
-                    if isinstance(exc, FileNotFoundError):
-                        raise
+                except OSError:
                     raise LayerError(f"a layer path goes through a symbolic link or a file: {'/'.join(parts)!r}") from None
                 os.close(fd)
                 fd = nxt

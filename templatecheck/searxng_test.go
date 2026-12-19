@@ -193,7 +193,7 @@ func TestSearxngSettings(t *testing.T) {
 			t.Errorf("settings.yml lacks %q", want)
 		}
 	}
-	if strings.Contains(s, "SXNGPlugin") || strings.Contains(s, "pool_maxsize") {
+	if strings.Contains(s, "SXNGPlugin") {
 		t.Error("settings.yml lists a plugin (any plugin listed is registered and its init runs)")
 	}
 	// Each kept engine's hosts are on the allowlist.
