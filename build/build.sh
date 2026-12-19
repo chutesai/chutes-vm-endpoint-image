@@ -1,11 +1,13 @@
 #!/bin/bash
 # Runs inside the tools container (build/Containerfile), as root: one image variant, end to end.
 #
-#   build/build.sh VARIANT        VARIANT = sample | probe | capture
+#   build/build.sh VARIANT        VARIANT = sample | probe | capture | searxng
 #
 # Mounts: /src (this repository, read-only), /stage (the host-built binaries: tdx-gate,
-# chutes-key-fetch, sample-app, sample-app-probe, chutes-capture, appseal, pehash), /keys (the
-# build's key-window inputs: app.key, ca.pem, server_name, tag; read-only), /out (the outputs).
+# chutes-key-fetch, sample-app, sample-app-probe, chutes-capture, appseal, pehash, search-adapter,
+# egress-filter; for searxng also searxng-blobs, the pinned SearXNG image's layers), /keys (the
+# build's key-window inputs: app.key, ca.pem, server_name, tag; read-only; searxng reads none),
+# /out (the outputs).
 # SOURCE_DATE_EPOCH fixes every timestamp. Nothing here prints a key.
 #
 # The UKI's stub is the image's own systemd-stub (Ubuntu 26.04's systemd-boot-efi, systemd 259): it
@@ -32,6 +34,7 @@ EXTRA=$W/extra
 BUILD=$EXTRA/usr/lib/chutes-build
 mkdir -p "$EXTRA/usr/local/bin" "$EXTRA/usr/lib/systemd/system" "$BUILD"
 cmdline=""
+extra_content=""
 
 # A deterministic UUID and salt from a label (the same on every builder).
 derive() { printf '%s' "chutes-tdx-image:$VARIANT:$1" | sha256sum | cut -c1-64; }
@@ -84,6 +87,48 @@ PY
     cp "$W/app.meta.json" "$OUT/app.meta.json"
     cp "$W/app.erofs" "$OUT/app.erofs"
     ;;
+searxng)
+    # Web search (searxng/README.md): tdx-gate in front of the search adapter, SearXNG from its
+    # pinned container image, the egress filter and the firewall. Nothing secret is in it, so it
+    # has no key window and no app partition: everything is on the verified root.
+    install -m 0755 /stage/tdx-gate /stage/search-adapter /stage/egress-filter "$EXTRA/usr/local/bin/"
+    install -m 0644 /src/units/tdx-gate.service /src/searxng/units/egress-filter.service \
+        /src/searxng/units/searxng-secret.service /src/searxng/units/searxng.service \
+        /src/searxng/units/search-adapter.service "$EXTRA/usr/lib/systemd/system/"
+    printf '%s\n' nftables.service tdx-gate.service egress-filter.service searxng-secret.service searxng.service \
+        search-adapter.service > "$BUILD/units.enable"
+    mkdir -p "$EXTRA/etc/tdx-gate" "$EXTRA/etc/chutes-egress" "$EXTRA/usr/lib/sysusers.d"
+    install -m 0644 /src/searxng/gate-config.json "$EXTRA/etc/tdx-gate/config.json"
+    install -m 0644 /src/searxng/egress-hosts "$EXTRA/etc/chutes-egress/hosts"
+    install -m 0644 /src/searxng/nftables.conf "$EXTRA/etc/nftables.conf"
+    install -m 0644 /src/searxng/sysusers.conf "$EXTRA/usr/lib/sysusers.d/chutes-egress.conf"
+    # SearXNG's root: the layers of searxng/rootfs.lock.json, each checked against its digest again
+    # and applied in order (oci-rootfs.py: modes without set-ID bits, times; mkosi's copy makes every
+    # file root's); then its settings, an empty resolv.conf (nothing in it resolves names: the
+    # egress filter does) and /run for the service.
+    R="$EXTRA/usr/lib/searxng/rootfs"
+    python3 /src/build/oci-rootfs.py extract --lock /src/searxng/rootfs.lock.json --blobs /stage/searxng-blobs --root "$R"
+    install -m 0644 /src/searxng/settings.yml "$R/etc/searxng/settings.yml"
+    rm -f "$R/etc/resolv.conf"
+    install -m 0644 /dev/null "$R/etc/resolv.conf"
+    mkdir -p "$R/run"
+    touch -h -d "@$SDE" "$R/etc/searxng/settings.yml" "$R/etc/resolv.conf" "$R/etc/searxng" "$R/etc" "$R/run" "$R"
+    # The egress filter's user (the only one the firewall lets past the metadata server), made in
+    # the image's postinst.
+    printf '%s\n' 'systemd-sysusers /usr/lib/sysusers.d/chutes-egress.conf' \
+        'getent passwd chutes-egress >/dev/null || { echo "mkosi.postinst: no chutes-egress user" >&2; exit 1; }' \
+        > "$BUILD/postinst.extra"
+    # The image's additions for this variant: nftables, and the kernel modules its rules load.
+    extra_content='Packages=nftables
+KernelModulesInclude=^net/netfilter/nf_tables\.
+        ^net/netfilter/nfnetlink\.
+        ^net/netfilter/nft_ct\.
+        ^net/netfilter/nf_conntrack\.
+        ^net/ipv4/netfilter/nf_defrag_ipv4\.
+        ^net/ipv6/netfilter/nf_defrag_ipv6\.'
+    rm "$W/mkosi/mkosi.repart/20-app.conf" "$W/mkosi/mkosi.repart/21-app-verity.conf"
+    app_roothash=""
+    ;;
 capture)
     install -m 0755 /stage/chutes-capture "$EXTRA/usr/local/bin/"
     install -m 0644 /src/units/chutes-capture.service "$EXTRA/usr/lib/systemd/system/"
@@ -106,6 +151,10 @@ EOF
 # Appended to mkosi.conf's command line (an empty KernelCommandLine= would reset it).
 if [ -n "$cmdline" ]; then
     echo "KernelCommandLine=$cmdline" >> "$W/mkosi/mkosi.conf.d/90-build.conf"
+fi
+# A variant's packages and kernel modules, appended to mkosi.conf's lists ([Content]).
+if [ -n "$extra_content" ]; then
+    printf '%s\n' "$extra_content" >> "$W/mkosi/mkosi.conf.d/90-build.conf"
 fi
 
 cd "$W/mkosi"

@@ -62,6 +62,14 @@ line, the root and app root hashes, the raw disk size in GiB, the stub's package
 variants, `app.erofs` (the app filesystem in plaintext, for `verify-app`) and `app.meta.json` (the
 build's `app_context` and `app_kcv`).
 
+### The searxng variant
+
+`make image VARIANT=searxng` needs no key-window inputs; it needs `python3` and network access to
+`ghcr.io` on the host: `make searxng-blobs` fetches the pinned SearXNG image's layers by digest
+(`searxng/rootfs.lock.json`). `make searxng-check` runs the gate's own tests and conformance vectors
+at `GATE_COMMIT` and checks the variant's gate configuration with that gate. Its measurement
+document: `searxng/measure.py` (exact entries only; [`searxng/README.md`](searxng/README.md)).
+
 ## 3. Reproducibility
 
 ```sh
@@ -123,6 +131,6 @@ verification before the first window to warm it). It passes `--allowed-project` 
 ## Tests
 
 ```sh
-make test                          # go vet (with and without -tags probe), go test ./... (templatecheck included)
+make test                          # go vet (with and without -tags probe), go test ./... (templatecheck included), the Python tools' tests
 python3 mutants/run.py             # every mutant of mutants/mutants.json must be killed
 ```

@@ -132,6 +132,7 @@ from your key service; the quote and endpoint checks still decide who gets the k
 | `sample` | Chutes' sample app (`/v1/echo`, `/v1/sealed-error` 418, `/v1/stream`, a `/health` that turns 200 after 60 s) |
 | `probe` | the sample plus `/v1/probe`, which tries every path out of the VM and returns what happened in its sealed answer, to test the VM's network isolation. Test image only |
 | `capture` | no gate, no key window, no app partition: `chutes-capture` prints `CHUTES-CAPTURE-V1 <base64 {"quote","ccel"}>` on the serial console, from which Chutes records the platform's firmware measurements |
+| `searxng` | an example of an owner's image: web search through SearXNG behind the gate, with an egress allowlist and no key window ([`searxng/README.md`](searxng/README.md)) |
 
 For your own image, replace `sample-app` with your service (it goes on the encrypted app partition),
 the gate's routes in `build/build.sh`, and the key-window inputs (`KEYS=`). What Chutes requires:
@@ -151,7 +152,10 @@ keyservice/     the reference key service (cmd/chutes-key-service)
 sample-app/     the sample app (cmd/sample-app; -tags probe adds /v1/probe) and the capture program (cmd/chutes-capture)
 internal/       configfs-tsm, the metadata server, the key-release protocol, the app partition's key derivation
 tools/          appseal (the app partition's encryption), pehash (Authenticode digests), devkeys (dev inputs)
-build/          the pinned tools container, build.sh (one variant end to end, with its checks), verify-app.sh
+build/          the pinned tools container, build.sh (one variant end to end, with its checks), verify-app.sh,
+                oci-rootfs.py (a container image's root filesystem by digest, for searxng)
+searxng/        the searxng variant: the search adapter, the egress filter, SearXNG's pinned image and settings,
+                the firewall, its units and its measurement tool
 templatecheck/  tests of the template's files: the command line, the stub, the package sources, the masks, the units
-mutants/        one mutant per check of the key fetch, the key service and the template
+mutants/        one mutant per check of the key fetch, the key service, the searxng variant and the template
 ```

@@ -1,0 +1,12 @@
+# The search VM's egress allowlist (egress-filter): the hosts SearXNG's engines in settings.yml
+# connect to, on port 443 only. One lower-case DNS name per line, or "*.<name>" for exactly one
+# more label. A host not named here is refused, so an engine added to settings.yml needs its
+# hosts here too (README, "Engines").
+
+# duckduckgo
+html.duckduckgo.com
+duckduckgo.com
+# brave
+search.brave.com
+# bing
+www.bing.com

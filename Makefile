@@ -22,12 +22,14 @@ RUN = $(DOCKER) run --rm --privileged -e SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) 
 	-v $(CURDIR):/src:ro -v $(abspath $(STAGE)):/stage:ro -v $(abspath $(KEYS)):/keys:ro \
 	-v $(abspath $(OUT))/images:/out -v $(abspath $(OUT))/work:/work $(TOOLS_IMAGE)
 
-.PHONY: test binaries gate tools-image image verify-app images repro dev-keys clean
+.PHONY: test binaries gate tools-image image verify-app images repro dev-keys searxng-blobs searxng-check clean
 
 test:
 	$(GO) vet ./...
 	$(GO) vet -tags probe ./...
 	$(GO) test ./...
+	python3 -B -m unittest discover -s build -p 'test_*.py'
+	python3 -B -m unittest discover -s searxng -p 'test_*.py'
 
 binaries:
 	mkdir -p $(STAGE)
@@ -39,6 +41,8 @@ binaries:
 	$(BUILD) -o $(STAGE)/appseal ./tools/appseal
 	$(BUILD) -o $(STAGE)/pehash ./tools/pehash
 	$(BUILD) -o $(STAGE)/devkeys ./tools/devkeys
+	$(BUILD) -o $(STAGE)/search-adapter ./searxng/cmd/search-adapter
+	$(BUILD) -o $(STAGE)/egress-filter ./searxng/cmd/egress-filter
 
 # tdx-gate from its own repository at GATE_COMMIT, built by its own `make build`.
 gate:
@@ -55,9 +59,22 @@ tools-image:
 dev-keys: binaries
 	$(STAGE)/devkeys --dir $(KEYS)
 
+# The searxng variant's SearXNG layers (searxng/rootfs.lock.json), each kept only when its SHA-256
+# is its digest; build.sh checks them again before it applies them.
+searxng-blobs:
+	python3 build/oci-rootfs.py fetch --lock searxng/rootfs.lock.json --blobs $(STAGE)/searxng-blobs
+
+# The searxng variant's checks beyond `make test`: the gate's own tests and conformance vectors at
+# GATE_COMMIT, and this variant's gate configuration accepted by that gate.
+searxng-check: gate
+	$(MAKE) -C $(OUT)/gate-src test vectors
+	$(STAGE)/tdx-gate check-config --config searxng/gate-config.json
+
+VARIANT_INPUTS = $(if $(filter searxng,$(VARIANT)),searxng-blobs)
+
 # One variant: out/images/<variant>/{disk.tar.gz, disk.tar.gz.sha256, uki.efi, uki.efi.authenticode, verity.json, manifest.json}.
-image: binaries gate tools-image
-	mkdir -p $(OUT)/images $(OUT)/work
+image: binaries gate tools-image $(VARIANT_INPUTS)
+	mkdir -p $(OUT)/images $(OUT)/work $(KEYS)
 	$(RUN) /src/build/build.sh $(VARIANT)
 
 # Loop devices made at run time appear only in the host's /dev: this step bind-mounts it.
@@ -70,8 +87,8 @@ images:
 	for v in sample probe capture; do $(MAKE) image VARIANT=$$v || exit 1; done
 
 # Two builds of one variant from empty work directories: every output must be equal.
-repro: binaries gate tools-image
-	rm -rf $(OUT)/repro && mkdir -p $(OUT)/repro
+repro: binaries gate tools-image $(VARIANT_INPUTS)
+	rm -rf $(OUT)/repro && mkdir -p $(OUT)/repro $(KEYS)
 	for x in a b; do rm -rf $(OUT)/work $(OUT)/images && mkdir -p $(OUT)/work $(OUT)/images && \
 	  $(RUN) /src/build/build.sh $(VARIANT) >/dev/null && cp -a $(OUT)/images/$(VARIANT) $(OUT)/repro/$$x || exit 1; done
 	cd $(OUT)/repro && for f in disk.tar.gz uki.efi verity.json uki.efi.authenticode manifest.json; do cmp a/$$f b/$$f || exit 1; done

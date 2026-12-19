@@ -1,6 +1,6 @@
 {
  "repository": "chutesai/chutes-tdx-image",
- "group": "the key fetch, the reference key service and the template's checks",
+ "group": "the key fetch, the reference key service, the search variant's programs and the template's checks",
  "mutants": [
   {
    "id": "I01",
@@ -852,6 +852,458 @@
      "file": "keyfetch/keyfetch.go",
      "old": "\t\tif !errors.As(err, &status) || status.Code != http.StatusServiceUnavailable {",
      "new": "\t\tif !errors.As(err, &status) || true {"
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I54",
+   "check": "the egress filter admitting a port other than 443",
+   "edits": [
+    {
+     "file": "searxng/cmd/egress-filter/main.go",
+     "old": "\tif !ok || port != \"443\" {",
+     "new": "\tif !ok || port == \"\" {"
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I55",
+   "check": "the egress filter taking an IPv4 address for a host name",
+   "edits": [
+    {
+     "file": "searxng/cmd/egress-filter/main.go",
+     "old": "len(labels) < 2 || strings.Trim(labels[len(labels)-1], \"0123456789\") == \"\" {",
+     "new": "len(labels) < 2 {"
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I56",
+   "check": "the egress filter admitting a host off the allowlist",
+   "edits": [
+    {
+     "file": "searxng/cmd/egress-filter/main.go",
+     "old": "\tif !ok || !f.allow.allows(host) {",
+     "new": "\tif !ok {"
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I57",
+   "check": "the egress filter's one-label wildcard admitting any depth",
+   "edits": [
+    {
+     "file": "searxng/cmd/egress-filter/main.go",
+     "old": "\t_, parent, _ := strings.Cut(host, \".\")\n\treturn a.wildcard[parent]",
+     "new": "\tfor parent := host; strings.Contains(parent, \".\"); {\n\t\t_, parent, _ = strings.Cut(parent, \".\")\n\t\tif a.wildcard[parent] {\n\t\t\treturn true\n\t\t}\n\t}\n\treturn false"
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I58",
+   "check": "the egress filter connecting to private addresses",
+   "edits": [
+    {
+     "file": "searxng/cmd/egress-filter/main.go",
+     "old": "\t\tif !public(ip) {\n\t\t\tcontinue\n\t\t}\n",
+     "new": ""
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I59",
+   "check": "the egress filter's address check missing 10.0.0.0/8",
+   "edits": [
+    {
+     "file": "searxng/cmd/egress-filter/main.go",
+     "old": "\"0.0.0.0/8\", \"10.0.0.0/8\", ",
+     "new": "\"0.0.0.0/8\", "
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I60",
+   "check": "the egress filter accepting tunnel bytes sent before its 200",
+   "edits": [
+    {
+     "file": "searxng/cmd/egress-filter/main.go",
+     "old": "\tif tp.Buffered() > 0 {\n\t\treturn \"\", \"400 Bad Request\"\n\t}\n",
+     "new": ""
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I61",
+   "check": "the search adapter accepting unknown members",
+   "edits": [
+    {
+     "file": "searxng/cmd/search-adapter/main.go",
+     "old": "\tdec.DisallowUnknownFields()\n",
+     "new": ""
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I62",
+   "check": "the search adapter accepting more than 10 results",
+   "edits": [
+    {
+     "file": "searxng/cmd/search-adapter/main.go",
+     "old": "*req.MaxResults > maxResults",
+     "new": "*req.MaxResults > 100"
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I63",
+   "check": "the search adapter passing hidden characters in a query",
+   "edits": [
+    {
+     "file": "searxng/cmd/search-adapter/main.go",
+     "old": "utf8.RuneCountInString(q) > maxQueryRunes || strings.IndexFunc(q, hidden) >= 0 {",
+     "new": "utf8.RuneCountInString(q) > maxQueryRunes {"
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I64",
+   "check": "the search adapter passing non-http result URLs",
+   "edits": [
+    {
+     "file": "searxng/cmd/search-adapter/main.go",
+     "old": "(parsed.Scheme != \"http\" && parsed.Scheme != \"https\") || ",
+     "new": ""
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I65",
+   "check": "the search adapter passing URLs with credentials",
+   "edits": [
+    {
+     "file": "searxng/cmd/search-adapter/main.go",
+     "old": " || parsed.User != nil {",
+     "new": " {"
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I66",
+   "check": "the search adapter not bounding a snippet",
+   "edits": [
+    {
+     "file": "searxng/cmd/search-adapter/main.go",
+     "old": "Snippet: clean(r.Content, maxSnippetRunes),",
+     "new": "Snippet: r.Content,"
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I67",
+   "check": "the search adapter not limiting searches at once",
+   "edits": [
+    {
+     "file": "searxng/cmd/search-adapter/main.go",
+     "old": "\tdefault:\n\t\trefuse(w, &refusal{status: http.StatusServiceUnavailable, code: \"busy\"})\n\t\treturn\n\t}\n\traw",
+     "new": "\t}\n\traw"
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I68",
+   "check": "the firewall letting every user out on 443",
+   "edits": [
+    {
+     "file": "searxng/nftables.conf",
+     "old": "\t\tmeta skuid \"chutes-egress\" ip daddr != @nonpublic4 tcp dport 443 accept",
+     "new": "\t\tip daddr != @nonpublic4 tcp dport 443 accept"
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I69",
+   "check": "SearXNG's requests not going through the egress filter",
+   "edits": [
+    {
+     "file": "searxng/settings.yml",
+     "old": "  proxies:\n    all://:\n      - http://127.0.0.1:3128\n",
+     "new": ""
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I70",
+   "check": "the searxng variant's units not needing the firewall",
+   "edits": [
+    {
+     "file": "searxng/units/searxng.service",
+     "old": "Requires=nftables.service searxng-secret.service",
+     "new": "Requires=searxng-secret.service"
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I71",
+   "check": "the searxng variant not enabling nftables",
+   "edits": [
+    {
+     "file": "build/build.sh",
+     "old": "    printf '%s\\n' nftables.service tdx-gate.service",
+     "new": "    printf '%s\\n' tdx-gate.service"
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I72",
+   "check": "the layer extraction applying whiteouts after the layer's own entries",
+   "edits": [
+    {
+     "file": "build/oci-rootfs.py",
+     "old": "        for step in (_whiteouts, _entries):",
+     "new": "        for step in (_entries, _whiteouts):"
+    }
+   ],
+   "test": [
+    "python3",
+    "-B",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "build",
+    "-p",
+    "test_*.py"
+   ]
+  },
+  {
+   "id": "I73",
+   "check": "the layer extraction keeping set-ID bits",
+   "edits": [
+    {
+     "file": "build/oci-rootfs.py",
+     "old": "    return stat.S_IMODE(member.mode) & ~(stat.S_ISUID | stat.S_ISGID)",
+     "new": "    return stat.S_IMODE(member.mode)"
+    }
+   ],
+   "test": [
+    "python3",
+    "-B",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "build",
+    "-p",
+    "test_*.py"
+   ]
+  },
+  {
+   "id": "I74",
+   "check": "the layer extraction following a link to set a mode",
+   "edits": [
+    {
+     "file": "build/oci-rootfs.py",
+     "old": "    flags = (DIR_FLAGS if member.isdir() else os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)",
+     "new": "    flags = (os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC if member.isdir() else os.O_RDONLY | os.O_CLOEXEC)"
+    }
+   ],
+   "test": [
+    "python3",
+    "-B",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "build",
+    "-p",
+    "test_*.py"
+   ]
+  },
+  {
+   "id": "I75",
+   "check": "the layer extraction writing through a link",
+   "edits": [
+    {
+     "file": "build/oci-rootfs.py",
+     "old": "                    nxt = os.open(part, DIR_FLAGS, dir_fd=fd)\n                except FileNotFoundError:",
+     "new": "                    nxt = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=fd)\n                except FileNotFoundError:"
+    }
+   ],
+   "test": [
+    "python3",
+    "-B",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "build",
+    "-p",
+    "test_*.py"
+   ]
+  },
+  {
+   "id": "I76",
+   "check": "the measurement tool not checking a build's RTMR0 against its fold",
+   "edits": [
+    {
+     "file": "searxng/measure.py",
+     "old": "            if kind == \"standard\" and rtmr0 != build.get(\"rtmr0\"):",
+     "new": "            if False:"
+    }
+   ],
+   "test": [
+    "python3",
+    "-B",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "searxng",
+    "-p",
+    "test_*.py"
+   ]
+  },
+  {
+   "id": "I77",
+   "check": "the measurement tool writing no entry for a host variant",
+   "edits": [
+    {
+     "file": "searxng/measure.py",
+     "old": "        kinds.append((variant[\"name\"], variant[\"rtmr0_template\"]))",
+     "new": "        pass"
+    }
+   ],
+   "test": [
+    "python3",
+    "-B",
+    "-m",
+    "unittest",
+    "discover",
+    "-s",
+    "searxng",
+    "-p",
+    "test_*.py"
+   ]
+  },
+  {
+   "id": "I78",
+   "check": "the search adapter logging SearXNG's request error, which holds the query",
+   "edits": [
+    {
+     "file": "searxng/cmd/search-adapter/main.go",
+     "old": "\t\treturn searxAnswer{}, errors.New(\"searxng did not answer\")",
+     "new": "\t\treturn searxAnswer{}, err"
+    }
+   ],
+   "test": [
+    "go",
+    "test",
+    "./..."
+   ]
+  },
+  {
+   "id": "I79",
+   "check": "the egress filter resolving a host before the allowlist check",
+   "edits": [
+    {
+     "file": "searxng/cmd/egress-filter/main.go",
+     "old": "\thost, ok := target(authority)\n\tif !ok || !f.allow.allows(host) {",
+     "new": "\thost, ok := target(authority)\n\t_, _ = f.resolve(context.Background(), host)\n\tif !ok || !f.allow.allows(host) {"
     }
    ],
    "test": [

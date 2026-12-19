@@ -1,0 +1,11 @@
+{
+ "schema": "chutes.tdx-gate-config.v1",
+ "listen": "0.0.0.0:8080",
+ "app": {"base": "http://127.0.0.1:9000", "health_path": "/health", "timeout_s": 30},
+ "health_path": "/health",
+ "routes": [{"path": "/v1/search", "stream": false, "app_path": "/v1/search"}],
+ "identity": {"source": "gce-metadata"},
+ "limits": {"max_request_bytes": 65536, "max_plaintext_bytes": 1048576, "max_answer_bytes": 1048576,
+            "max_inflight": 32, "replay_cache_entries": 65536},
+ "tsm_report_dir": "/sys/kernel/config/tsm/report"
+}

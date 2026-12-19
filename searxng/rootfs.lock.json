@@ -1,0 +1,43 @@
+{
+ "schema": "chutes.oci-rootfs-lock.v1",
+ "registry": "ghcr.io",
+ "repository": "searxng/searxng",
+ "tag": "2026.12.18-d370bd309",
+ "index_digest": "sha256:bade17a7edf206091d44fa6230705e3710a99c72c8a050bfa6d9e9c3abbb14a5",
+ "platform": "linux/amd64",
+ "manifest_digest": "sha256:976b538911e1d9144e10111679be3e7d4cff6b732ebde82d7c4fd719232aae13",
+ "config_digest": "sha256:ead56f964f8cc5c3bfe49a8592900de59a57967dc270bb04099e3402060a2d0f",
+ "layers": [
+  {
+   "digest": "sha256:7a8eb5c0fa206a426f4323b1c9a2ded6a856d653fcfd2240d7ac8efe2cd760d6",
+   "size": 56314180,
+   "media_type": "application/vnd.oci.image.layer.v1.tar+gzip"
+  },
+  {
+   "digest": "sha256:6b3f9eae402301e511454b8b4fc6c309d88cc12f2a9666da2632b11b22ba57c8",
+   "size": 39378038,
+   "media_type": "application/vnd.oci.image.layer.v1.tar+gzip"
+  },
+  {
+   "digest": "sha256:440723271f67804969ef95c44b8c3b4e26c6936dd6276ba7a4e5dfc97efb4e5b",
+   "size": 8287763,
+   "media_type": "application/vnd.oci.image.layer.v1.tar+gzip"
+  },
+  {
+   "digest": "sha256:0cb169362a800c1397b6fa36ebe755ffe9049bfdcff94f1978f340c225fb12a8",
+   "size": 1228,
+   "media_type": "application/vnd.oci.image.layer.v1.tar+gzip"
+  },
+  {
+   "digest": "sha256:b5fb53e4260a467242894a655ce2aecb67b72bbe9b39c78e6071147bdabece00",
+   "size": 445,
+   "media_type": "application/vnd.oci.image.layer.v1.tar+gzip"
+  }
+ ],
+ "source": {
+  "url": "https://github.com/searxng/searxng",
+  "revision": "d370bd309721f54f4548c93c13fc2161153c4634",
+  "version": "2026.12.18-d370bd309",
+  "licenses": "AGPL-3.0-or-later"
+ }
+}
