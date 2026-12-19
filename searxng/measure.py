@@ -10,8 +10,8 @@
 A caller without a firmware index (such as a browser) matches exact entries only: it cannot fold
 a firmware-following entry's RTMR0 template. This tool therefore writes one exact entry for every
 firmware build the platform data lists on every kind of host: the build's own RTMR0 (the standard
-ACPI tables) and, for each host variant, the variant's template folded at the build's CFV (the fold
-of chutes-vm-endpoint-gate's `spec/SPEC.md` §4.2). RTMR1 and RTMR2 come from
+ACPI tables) and, for each host variant, the variant's template folded at the build's CFV (`fold`
+below). RTMR1 and RTMR2 come from
 `chutes-tdx-measure predict` over the archive, which must be signable (systemd-stub 257 or later).
 
 It writes into --out: prediction.json (predict's output), entries.json, measurements.json (the

@@ -4,10 +4,9 @@ An example of an owner's own image built from this template: a web search servic
 verify the VM and end-to-end encrypt each query to it. `make image VARIANT=searxng` builds it.
 
 A caller (for example a browser) lists the endpoint's instances, fetches a VM's `/attest` for a
-nonce it chose, checks the quote (Intel DCAP, debug off), the REPORTDATA binding of the VM's E2E key
-(chutes-vm-endpoint-gate's `spec/SPEC.md` §4.1) and the registers against this image's signed
-measurement document (§4.2), and then
-sends each search as an E2E v2 request sealed to that key. The relay in between sees ciphertext and
+nonce it chose, checks the quote (Intel DCAP, debug off), that its REPORTDATA binds the VM's E2E key
+to that nonce, and the registers against this image's signed measurement document, and then sends
+each search as an E2E v2 request sealed to that key. The relay in between sees ciphertext and
 sizes. Inside the VM the gate opens the request, the search adapter runs it through SearXNG, and
 the answer goes back sealed to the caller.
 
